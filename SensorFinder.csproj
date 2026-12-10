@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>SensorFinder</AssemblyName>
+    <RootNamespace>SensorFinder</RootNamespace>
+    <!-- 版本号唯一来源：改这里即可，Assembly/File/信息版本同步生成；历史见 CHANGELOG.md -->
+    <Version>2.0.22</Version>
+    <AssemblyVersion>2.0.22.0</AssemblyVersion>
+    <FileVersion>2.0.22.0</FileVersion>
+    <InformationalVersion>2.0.22 (2026-12-09) · P3 收尾：交互语义、排版一致性与口径提示</InformationalVersion>
+    <Authors>KingFei</Authors>
+    <Description>网线直连传感器 IP 查找器（ARP 自报监听 + 网段扫描）</Description>
+    <ApplicationIcon>AppIcon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 内嵌更新历史，单 exe 部署也能查看；由标题连点 3 次的彩蛋入口打开 -->
+    <EmbeddedResource Include="CHANGELOG.md" LogicalName="SensorFinder.CHANGELOG.md" />
+  </ItemGroup>
+
+</Project>

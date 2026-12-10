@@ -1,0 +1,114 @@
+[
+ {
+  "fg": "TextPrimary",
+  "bg": "Surface",
+  "usage": "正文/卡片白",
+  "ratio": 17.75,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextSecondary",
+  "bg": "Surface",
+  "usage": "次级/卡片白",
+  "ratio": 7.69,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextTertiary",
+  "bg": "Surface",
+  "usage": "三级/卡片白",
+  "ratio": 4.97,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextTertiary",
+  "bg": "Bg",
+  "usage": "副标题/窗口底(标题区副标题、看板说明)",
+  "ratio": 4.39,
+  "AA_normal": false,
+  "AA_large": true
+ },
+ {
+  "fg": "TextSecondary",
+  "bg": "Bg",
+  "usage": "次级/窗口底",
+  "ratio": 6.78,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextInverse",
+  "bg": "Accent",
+  "usage": "白字/主按钮蓝",
+  "ratio": 5.17,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextInverse",
+  "bg": "Success",
+  "usage": "白字/命中绿块",
+  "ratio": 5.33,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextInverse",
+  "bg": "Danger",
+  "usage": "白字/危险红",
+  "ratio": 5.49,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "Warning",
+  "bg": "WarningSoft",
+  "usage": "警告字/警告底(扫描中chip)",
+  "ratio": 5.26,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextSecondary",
+  "bg": "AccentDisabled",
+  "usage": "禁用主按钮字",
+  "ratio": 5.1,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "Success",
+  "bg": "SuccessSoft",
+  "usage": "推荐徽章/绿底",
+  "ratio": 4.65,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "Accent",
+  "bg": "AccentSoft",
+  "usage": "版本徽章/浅蓝底",
+  "ratio": 4.57,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextSecondary",
+  "bg": "SurfaceAlt",
+  "usage": "次级/斑马纹底",
+  "ratio": 7.29,
+  "AA_normal": true,
+  "AA_large": true
+ },
+ {
+  "fg": "TextTertiary",
+  "bg": "SurfaceSunken",
+  "usage": "三级/日志底",
+  "ratio": 4.85,
+  "AA_normal": true,
+  "AA_large": true
+ }
+]

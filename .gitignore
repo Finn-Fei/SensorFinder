@@ -1,0 +1,17 @@
+## 构建产物
+bin/
+obj/
+
+## IDE / 本地
+.vs/
+*.user
+*.suo
+*.userprefs
+
+## 临时
+*.tmp
+*.log
+
+## Agent 运行时产物（非项目文件）
+.box-agent/
+.box-agent-scratch/
