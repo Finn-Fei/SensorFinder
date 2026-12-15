@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <code>v2.0.22</code> · <code>Windows 10/11</code> · <code>.NET 9 / WinForms</code> · <code>零第三方依赖</code> · <code>47 项自检</code> · <code>2026-12 更新</code>
+  <code>v2.0.23</code> · <code>Windows 10/11</code> · <code>.NET 9 / WinForms</code> · <code>零第三方依赖</code> · <code>56 项自检</code> · <code>2026-12 更新</code>
 </p>
 
 <p align="center"><img src="docs/images/01-main.png" width="920" alt="SensorFinder 主界面"></p>
@@ -25,7 +25,7 @@
 | 6 | [常用操作清单](#6-常用操作清单) | 想干什么 → 点哪里 → 注意什么 |
 | 7 | [常见问题](#7-常见问题) | 现场最常被问的 8 个问题 |
 | 8 | [什么时候别用它](#8-什么时候别用它) | 不适用的场景 |
-| 9 | [验证门禁](#9-验证门禁) | 一条命令跑完 8 个环节 |
+| 9 | [验证门禁](#9-验证门禁) | 一条命令跑完 10 个环节 |
 | 10 | [命令行模式](#10-命令行模式) | 自动化与审计入口 |
 | 11 | [代码结构](#11-代码结构) | 5 个源文件各管什么 |
 | 12 | [关键实现](#12-关键实现四件容易踩坑的事) | 账本 / 终验 / 交接 / 来源标注 |
@@ -197,7 +197,7 @@ dotnet build -c Release
 
 ## 9. 验证门禁
 
-一条命令跑完 8 个环节，任何一项不达标退出码非 0：
+一条命令跑完 10 个环节，任何一项不达标退出码非 0：
 
 <p align="center"><img src="docs/images/06-gate.png" width="920" alt="门禁运行实录"></p>
 
@@ -210,11 +210,13 @@ python tools\sf_verify.py
 | 主窗口 4 种尺寸布局 | 1180×981 / 最大化 / 1024×686 / 900×600，控件零重叠零溢出 |
 | 更新历史窗口布局 | 同上，独立审计 |
 | 门禁自检 | **空输入必须变红**（防门禁被空数据骗过） |
-| 自检 `--selftest` | **47 项**纯逻辑断言，不联网、不改配置 |
+| 构建与版本 | 先 `dotnet build`（Debug/Release）；csproj 与 app.manifest 版本一致 |
+| 自检 `--selftest` | **56 项**纯逻辑断言，不联网、不改网络配置 |
 | 控件释放 `--audit-gdi` | 重建 100 轮网段方块，USER 句柄增长 ≤ 60 |
-| UI 行为 `--audit-ui` | 14 项：轮次守卫 / 日志上限 / 清空结果 / 选中恢复 / 方块宽度恒定 |
+| UI 行为 `--audit-ui` | 20 项：审计隔离 / 轮次守卫 / 日志上限 / 清空与覆盖状态 / 命令可用性 / 方块宽度恒定 |
 | 启动与提权交接 `--audit-startup` | 6 项：窗口先出、清理期锁入口、交接时关窗不回滚 |
-| 像素审计 | 7 项：主题色落地、右侧留白、文字与卡片存在 |
+| 像素审计 | 7 项：**每次现拍新图**（不复用旧截图）；主题色落地、右侧留白、文字与卡片存在 |
+| Release 冒烟 | Release 构建 + `--selftest` |
 
 > **每条断言都做过突变验证**：把对应实现改回原样，断言必须变红（不退化成恒真）。
 > 复现全部配图：`python tools\sf_doc_shots.py`
@@ -225,7 +227,7 @@ python tools\sf_verify.py
 
 | 参数 | 用途 |
 |---|---|
-| `--selftest` | 47 项自检，输出 PASS/FAIL |
+| `--selftest` | 56 项自检，输出 PASS/FAIL |
 | `--audit-ui` / `--audit-startup` / `--audit-gdi [n]` | 行为 / 交接 / 句柄审计 |
 | `--layout [w h]` | 输出控件树 JSON（布局审计输入） |
 | `--layout-history` | 输出历史窗口控件树 |
@@ -239,11 +241,11 @@ python tools\sf_verify.py
 
 ```
 SensorFinder/
-├── ArpEngine.cs      817  ARP/地址表读取、临时地址增删、地址状态查询、探测与占用判定
-├── MainForm.cs      2182  主窗体、扫描与监听流程、账本回滚、提权交接
-├── Program.cs        884  入口、单实例守卫、崩溃兜底、各审计模式
-├── UiKit.cs          588  主题令牌、圆角按钮 / 胶囊标签 / 卡片控件
-├── ChangelogView.cs  405  更新历史窗口的解析与文档式渲染
+├── ArpEngine.cs      861  ARP/地址表读取、临时地址增删、地址状态查询、探测与占用判定
+├── MainForm.cs      2331  主窗体、扫描与监听流程、账本回滚、提权交接
+├── Program.cs       1020  入口、单实例守卫、崩溃兜底、各审计模式
+├── UiKit.cs          594  主题令牌、圆角按钮 / 胶囊标签 / 卡片控件
+├── ChangelogView.cs  426  更新历史窗口的解析与文档式渲染
 ├── docs/                  README 配图（示意图 HTML 源 + 导出 PNG）
 └── tools/                 验证与配图工具链（Python）
 ```

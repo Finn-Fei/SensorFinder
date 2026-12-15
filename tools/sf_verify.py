@@ -14,6 +14,7 @@
 """
 import ctypes
 import os
+import re
 import subprocess
 import sys
 
@@ -70,9 +71,35 @@ def check(label, ok, detail):
     print(f"  {label}: {detail}  {'OK' if ok else 'FAIL'}")
 
 
+def build(cfg):
+    """编译并返回 (退出码, 输出)。门禁必须测刚编译的二进制：原来直接跑 bin 下的 exe，
+    编译失败或没重编时旧 exe 仍能全绿（审核 Q03）。"""
+    p = subprocess.run(["dotnet", "build", "-c", cfg, "--nologo", "-v", "q"],
+                       cwd=ROOT, capture_output=True, timeout=300)
+    return p.returncode, (p.stdout + p.stderr).decode("utf-8", errors="replace")
+
+
 def main():
     quick = "--quick" in sys.argv
     scale, dpi = dpi_scale()
+
+    print("【构建：确保测的是刚编译出来的二进制】")
+    brc, bout = build("Debug")
+    check("Debug 构建", brc == 0, "0 错误" if brc == 0 else (bout.strip().splitlines() or ["(无输出)"])[-1][:120])
+    if brc != 0:
+        print("结论: 构建失败，后续验证无意义（未运行旧 exe）")
+        return 1
+
+    print("【版本一致性】")
+    csproj = open(os.path.join(ROOT, "SensorFinder.csproj"), encoding="utf-8").read()
+    mver = re.search(r"<Version>([^<]+)</Version>", csproj)
+    man = open(os.path.join(ROOT, "app.manifest"), encoding="utf-8").read()
+    # 必须锚定 assemblyIdentity：原来匹配 version="..." 会先命中 manifestVersion="1.0"
+    mv = re.search(r'assemblyIdentity\s+version="([^"]+)"', man)
+    ver = mver.group(1).strip() if mver else "(缺失)"
+    mstr = mv.group(1).strip() if mv else "(缺失)"
+    check("csproj 与 app.manifest 版本一致", mstr == ver + ".0", f"csproj={ver} manifest={mstr}")
+
     print(f"真实 DPI = {dpi}（缩放 {scale:.2f}）  exe = {os.path.basename(EXE)}")
     print("【主窗口：用户真实可见的窗口状态】")
 
@@ -139,6 +166,17 @@ def main():
         p = subprocess.run([sys.executable, px], capture_output=True, timeout=300)
         last = verdict_line((p.stdout + p.stderr).decode("utf-8", errors="replace"))
         check("像素审计", p.returncode == 0 and "全部通过" in last, f"退出码 {p.returncode}；{last}")
+
+    # Release（审核 Q03）：直接发布的是 Release，至少构建 + 自检冒烟
+    print("【Release：构建 + 自检冒烟】")
+    rrc, rout = build("Release")
+    check("Release 构建", rrc == 0, "0 错误" if rrc == 0 else (rout.strip().splitlines() or ["(无输出)"])[-1][:120])
+    if rrc == 0:
+        rexe = os.path.join(ROOT, "bin", "Release", "net9.0-windows", "SensorFinder.exe")
+        p = subprocess.run([rexe, "--selftest"], capture_output=True, timeout=300)
+        rtxt = (p.stdout + p.stderr).decode("utf-8", errors="replace").strip().splitlines()
+        rlast = rtxt[-1] if rtxt else "(无输出)"
+        check("Release selftest", p.returncode == 0 and "失败 0 项" in rlast, rlast)
 
     bad = results.count(False)
     print("结论:", "全部通过" if bad == 0 else f"{bad} 项失败")

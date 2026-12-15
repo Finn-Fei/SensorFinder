@@ -288,6 +288,27 @@ internal static class ChangelogView
     {
         var cells = SplitTableRow(line);
 
+        if (cells.Length == 3)
+        {
+            // 三列表格（如 v2.0.22 的「条 | 问题 | 修复」）：编号 + 问题 / 修复：…（审核 UI-E）
+            // 原实现只认 4 列和 2 列，三列落到普通文本分支，竖线被替换成空格后长条目连成一段。
+            SetListIndent(rtb, true);
+            var no = cells[0].Replace("`", "").Replace("**", "");
+            AppendRun(rtb, "● ", Theme.Small, Theme.AccentText);
+            AppendRun(rtb, no, Theme.SmallBold, Theme.TextTertiary);
+            AppendRun(rtb, "  ", Theme.Small, Theme.TextTertiary);
+            AppendInline(rtb, cells[1], Theme.DocBody, Theme.TextPrimary, extraFonts);
+            rtb.AppendText("\n");
+            if (cells[2].Length > 0)
+            {
+                AppendRun(rtb, "   → ", Theme.DocBody, Theme.Success);
+                AppendInline(rtb, cells[2], Theme.DocBody, Theme.TextSecondary, extraFonts);
+                rtb.AppendText("\n");
+            }
+            SetListIndent(rtb, false);
+            return;
+        }
+
         if (cells.Length == 4)
         {
             SetListIndent(rtb, true);

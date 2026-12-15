@@ -325,7 +325,11 @@ internal sealed class RoundedButton : Button
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 }
 
-internal enum ChipState { Idle, Scanning, Found }
+/// <summary>
+/// 网段方块状态（审核 UI-B）：把「是否扫过」与「是否找到」拆开。
+/// Idle=未扫；Scanning=正在扫；DoneEmpty=扫完无设备；Skipped=被跳过/临时地址没生效；Found=找到设备。
+/// </summary>
+internal enum ChipState { Idle, Scanning, DoneEmpty, Skipped, Found }
 
 /// <summary>胶囊标签/徽章：颜色即语义（灰=待处理、黄=进行中、绿=成功）。同时用于状态徽章与网段方块。</summary>
 internal sealed class Chip : Control
@@ -543,14 +547,16 @@ internal sealed class LineProgress : Control
                 int x = (int)((_offset / (double)Math.Max(1, Width)) * (Width + w)) - w;
                 var seg = new Rectangle(x, track.Y, w, h);
                 using var sb = new SolidBrush(Theme.Accent);
-                g.FillPath(sb, Gfx.Round(seg, h / 2));
+                using var segPath = Gfx.Round(seg, h / 2);   // 原实现直接传给 FillPath，每帧漏一条 GraphicsPath（审核 C17）
+                g.FillPath(sb, segPath);
             }
             else if (_value > 0)
             {
                 int w = Math.Max(h, (int)(Width * _value / 100.0));
                 var seg = new Rectangle(0, track.Y, Math.Min(Width, w), h);
                 using var sb = new SolidBrush(Theme.Accent);
-                g.FillPath(sb, Gfx.Round(seg, h / 2));
+                using var segPath = Gfx.Round(seg, h / 2);   // 同上（审核 C17）
+                g.FillPath(sb, segPath);
             }
             g.Clip = clip;
         }

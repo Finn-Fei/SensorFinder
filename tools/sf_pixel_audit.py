@@ -12,10 +12,13 @@
 用法：
   python tools/sf_pixel_audit.py [png路径]
 """
+import hashlib
 import os
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import zlib
 from collections import Counter
 
@@ -26,7 +29,8 @@ except Exception:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "bin", "Debug", "net9.0-windows", "SensorFinder.exe")
-DEFAULT_PNG = r"C:/Users/KingFei/AppData/Local/Temp/sf_ui/final.png"
+# 不设固定默认路径：原实现固定 final.png，文件存在时直接复用来路不明的旧图，
+# 「像素门禁通过」可能对应很久以前的截图（审核 Q02）。无参数时每次都现拍一张新图。
 
 BG = (0xED, 0xF1, 0xF7)
 THEME = {
@@ -115,16 +119,30 @@ def load_pixels(path):
     return im.size, list(flat), "Pillow"
 
 
+def fresh_shot():
+    """每次调用都新拍一张到唯一临时路径（审核 Q02）：不复用旧图，防止把过期截图当本轮证据。"""
+    d = tempfile.mkdtemp(prefix="sf_pixel_")
+    path = os.path.join(d, "shot_%d.png" % int(time.time() * 1000))
+    p = subprocess.run([EXE, "--shot", path], capture_output=True, timeout=120)
+    if p.returncode != 0 or not os.path.exists(path):
+        return None, p.stderr.decode("utf-8", "replace")[:200]
+    return path, ""
+
+
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PNG
-    if not os.path.exists(path):
-        # 没有图就现拍一张：走进程内通道，绝不自己抓屏
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        p = subprocess.run([EXE, "--shot", path], capture_output=True, timeout=120)
-        if p.returncode != 0 or not os.path.exists(path):
-            print("[门禁失败] 无法通过 --shot 产出截图："
-                  + p.stderr.decode("utf-8", "replace")[:200])
+    explicit = sys.argv[1] if len(sys.argv) > 1 else None
+    if explicit:
+        path = explicit
+        if not os.path.exists(path):
+            print("[门禁失败] 指定的图不存在：" + path)
             return 2
+        fresh = False
+    else:
+        path, err = fresh_shot()
+        if path is None:
+            print("[门禁失败] 无法通过 --shot 产出截图：" + err)
+            return 2
+        fresh = True
 
     try:
         (W, H), data, how = load_pixels(path)
@@ -132,7 +150,12 @@ def main():
         print(f"[门禁失败] 读图失败：{ex}")
         return 2
 
-    print(f"图 {path}  尺寸 {W}x{H}  通道：{how}")
+    sha = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+    age = time.time() - os.path.getmtime(path)
+    print(f"图 {path}  尺寸 {W}x{H}  通道：{how}  sha256={sha}  {'[本次新拍]' if fresh and age < 120 else '[外部指定]'}")
+    if fresh and age > 120:
+        print("[门禁失败] 声称本次新拍的图修改时间异常（%ds 前）" % int(age))
+        return 2
     cnt = Counter(data)
 
     def px(x, y):

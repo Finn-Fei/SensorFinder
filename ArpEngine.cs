@@ -302,27 +302,40 @@ internal static class ArpEngine
     public enum AddressState { Missing, Tentative, Duplicate, Ready, QueryFailed }
 
     /// <summary>查询某地址在本机网卡上的状态。Duplicate = 与网络上其他设备冲突（Windows 会标记为重复地址）。</summary>
+    /// <summary>
+    /// DAD 状态 → 地址状态（审核 C12）：只把 Preferred / Deprecated 当 Ready；
+    /// Invalid 与未知枚举**不能**按 Ready 处理（原实现 `_ => Ready` 会把无效地址当作可用探测源）。
+    /// </summary>
+    internal static AddressState MapDadState(DuplicateAddressDetectionState s) => s switch
+    {
+        DuplicateAddressDetectionState.Duplicate => AddressState.Duplicate,
+        DuplicateAddressDetectionState.Preferred => AddressState.Ready,
+        DuplicateAddressDetectionState.Deprecated => AddressState.Ready,
+        _ => AddressState.Tentative,
+    };
+
     public static AddressState QueryLocalAddress(string ip)
     {
         try
         {
+            bool found = false, anyReady = false, anyNotReady = false;
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 foreach (var ua in ni.GetIPProperties().UnicastAddresses)
                 {
                     if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
                     if (!string.Equals(ua.Address.ToString(), ip, StringComparison.OrdinalIgnoreCase)) continue;
-                    return ua.DuplicateAddressDetectionState switch
-                    {
-                        DuplicateAddressDetectionState.Duplicate => AddressState.Duplicate,
-                        DuplicateAddressDetectionState.Tentative => AddressState.Tentative,
-                        _ => AddressState.Ready,
-                    };
+                    found = true;
+                    var st = MapDadState(ua.DuplicateAddressDetectionState);
+                    // 同 IP 出现在多块网卡时不能只看第一条：任一 Duplicate 都可能顶掉别的设备，优先返回
+                    if (st == AddressState.Duplicate) return AddressState.Duplicate;
+                    if (st == AddressState.Ready) anyReady = true; else anyNotReady = true;
                 }
             }
+            if (!found) return AddressState.Missing;
+            return anyReady && !anyNotReady ? AddressState.Ready : AddressState.Tentative;
         }
         catch { return AddressState.QueryFailed; }   // 查不到 ≠ 不存在：交给调用方按保守方向处理
-        return AddressState.Missing;
     }
 
     /// <summary>等地址从 Tentative 走到 Ready/Duplicate。用于临时地址加完后的「终验」。</summary>
@@ -439,6 +452,17 @@ internal static class ArpEngine
         (a.IsCompletedSuccessfully ? a.Result : "") + (b.IsCompletedSuccessfully ? b.Result : "");
 
     /// <summary>
+    /// 有界收集输出：等读取任务最多 timeoutMs，超时则对未完成任务挂观察器（防止迟到异常触发
+    /// UnobservedTaskException 误弹窗）并只返回已完成部分（审核 C15）。抽成 internal 供断言「永不完成也不会卡住」。
+    /// </summary>
+    internal static string CollectBounded(Task<string> outTask, Task<string> errTask, int timeoutMs)
+    {
+        try { Task.WaitAll(new Task[] { outTask, errTask }, timeoutMs); } catch { }
+        if (!outTask.IsCompletedSuccessfully || !errTask.IsCompletedSuccessfully) ObserveStreams(outTask, errTask);
+        return JoinIfDone(outTask, errTask);
+    }
+
+    /// <summary>
     /// 异步版 netsh。扫描期间必须用它：同步版在 UI 线程上 WaitForExit 会把消息泵堵死，
     /// 表现为「点了停止没反应，要等当前网段跑完」。
     /// </summary>
@@ -472,19 +496,17 @@ internal static class ArpEngine
                 // 若之后以异常完成，会被 UnobservedTaskException 捕到，误弹「出错了」并写 crash.log。
                 bool killed;
                 try { p.Kill(entireProcessTree: true); killed = p.WaitForExit(1000); } catch { killed = false; }
-                ObserveStreams(outTask, errTask);
                 if (ct.IsCancellationRequested) throw;      // 用户主动停止：交给调用方走取消分支
                 // 有界收口 300ms：给管道一点时间读出 tail，未完成的一律当空（与同步版 JoinIfDone 同语义）
-                try { Task.WaitAll(new Task[] { outTask, errTask }, 300); } catch { }
-                var tail = JoinIfDone(outTask, errTask).Trim();
+                var tail = CollectBounded(outTask, errTask, 300).Trim();
                 var suffix = tail.Length == 0 ? "" : "：" + tail;
                 return killed
                     ? "netsh 执行超时（5 秒），已强制结束" + suffix
                     : "netsh 执行超时（5 秒），且未能确认已结束（可能仍在后台运行）" + suffix;
             }
-            string outText;
-            try { outText = (await outTask.ConfigureAwait(false) ?? "") + (await errTask.ConfigureAwait(false) ?? ""); }
-            catch { outText = ""; }
+            // 进程退出 ≠ 管道读到 EOF：若子进程/外部进程继承了 stdout/stderr 写端，
+            // 直接 await outTask/errTask 可能永不返回（审核 C15）。退出后给读取任务有界等待，超时只取已完成部分。
+            string outText = CollectBounded(outTask, errTask, 1000);
             return p.ExitCode == 0 ? null : (outText.Trim() == "" ? $"netsh 退出码 {p.ExitCode}" : outText.Trim());
         }
         catch (OperationCanceledException) { throw; }
@@ -523,24 +545,33 @@ internal static class ArpEngine
             ? "，已自动撤销刚加入的临时地址 " + ip
             : "，自动撤销也失败（" + undoError + "），请手动移除 " + ip);
 
+    /// <summary>
+    /// 撤销成功（或地址本来就不在）后必须销账；销账失败不能当全成功（审核 C03）：
+    /// 地址已删、账本还留着旧行 → 下次启动/关窗会再删同一个 IP，若它已被 DHCP/用户重新分配就误删别人。
+    /// 此时返回非空警告，调用方按「未完成」保留条目——重试时走幂等分支（Missing）再 Forget 即可自愈。
+    /// </summary>
+    internal static string? ForgetAfterRemoved(string nicName, string ip, bool deleteOk, string? deleteErr)
+    {
+        if (!deleteOk) return deleteErr;
+        if (TempIpJournal.Forget(nicName, ip)) return null;
+        return $"地址 {ip} 已从网卡移除，但回滚账本没能更新：{TempIpJournal.LastError}（记录保留，下次会自动重试）";
+    }
+
     public static async Task<string?> RemoveTempIpAsync(string nicName, string ip, CancellationToken ct = default)
     {
         var err = await RunNetshAsync(
             new[] { "interface", "ipv4", "delete", "address", $"name={nicName}", $"address={ip}", "store=active" },
             ct).ConfigureAwait(false);
-        if (err == null) { TempIpJournal.Forget(nicName, ip); return null; }
-        // 幂等化：地址其实已经不在本机（用户手动删了 / 账本里有残留行），netsh 会报「找不到元素」。
-        // 那不是失败——目标已达成。按失败处理会让这条残留每次启动都报一次错、永远消不掉。
-        if (QueryLocalAddress(ip) == AddressState.Missing) { TempIpJournal.Forget(nicName, ip); return null; }
-        return err;
+        // 幂等化：地址其实已经不在本机（用户手动删了 / 账本里有残留行），netsh 报「找不到元素」不算失败。
+        bool gone = err == null || QueryLocalAddress(ip) == AddressState.Missing;
+        return ForgetAfterRemoved(nicName, ip, gone, err);
     }
 
     public static string? RemoveTempIp(string nicName, string ip)
     {
         var err = RunNetsh("interface", "ipv4", "delete", "address", $"name={nicName}", $"address={ip}", "store=active");
-        if (err == null) { TempIpJournal.Forget(nicName, ip); return null; }
-        if (QueryLocalAddress(ip) == AddressState.Missing) { TempIpJournal.Forget(nicName, ip); return null; }
-        return err;
+        bool gone = err == null || QueryLocalAddress(ip) == AddressState.Missing;
+        return ForgetAfterRemoved(nicName, ip, gone, err);
     }
 
     // 挑一个当前没被占用、也不是本机已有的临时地址。全部候选被占用时返回 null，由调用方跳过该网段。
@@ -652,6 +683,9 @@ internal static class TempIpJournal
     /// <summary>仅供自检：把账本重定向到临时文件，避免测试动到真实待回收记录。</summary>
     internal static string? PathOverride { get; set; }
     private static string Path => PathOverride ?? DefaultPath;
+    /// <summary>审计断言用：当前生效账本路径、真实默认路径（审核 C05 隔离验证）。</summary>
+    internal static string? PathForAudit => PathOverride;
+    internal static string DefaultPathForAudit => DefaultPath;
 
     private static readonly object Sync = new();
     // 跨进程互斥：防止多实例同时读写账本互相覆盖/误删对方地址
@@ -688,8 +722,10 @@ internal static class TempIpJournal
                 // 用途只认白名单：乱码/被改写的字段一律按 scan 处理（scan 更保守，会删）
                 var purpose = parts.Length >= 3 && parts[2].Trim() == PurposeUser ? PurposeUser : PurposeScan;
                 if (list.Any(x => x.Nic == nic && x.Ip == ip)) continue;
-                list.Add((nic, ip, purpose));
+                // 先判上限再收：恰 256 条是满额合法，出现第 257 条才是截断（审核 C08）。
+                // 原实现加完第 256 条就 break 并置 truncated，导致满 256 时 Forget 也永久拒绝。
                 if (list.Count >= MaxEntries) { truncated = true; break; }
+                list.Add((nic, ip, purpose));
             }
             return true;
         }
@@ -792,6 +828,7 @@ internal static class TempIpJournal
     public static (int Ok, int Fail) RollbackAll(bool excludeUser = false)
     {
         int ok = 0, fail = 0, kept = 0;
+        var reasons = new List<string>();
         LastRollbackKept = 0;
         LastError = null;
         lock (Sync)
@@ -800,18 +837,25 @@ internal static class TempIpJournal
             try
             {
                 if (!TryLoad(out var list, out var truncated)) return (0, 0);
-                if (truncated) Fail($"回滚账本条目超过上限 {MaxEntries}：本次只处理前 {MaxEntries} 条，其余保留待下次（审核 V05）");
+                if (truncated) reasons.Add($"回滚账本条目超过上限 {MaxEntries}：本次只处理前 {MaxEntries} 条，其余保留待下次（审核 V05）");
                 foreach (var (nic, ip, purpose) in list)
                 {
                     if (excludeUser && purpose == PurposeUser) { kept++; continue; }
                     var err = ArpEngine.RemoveTempIp(nic, ip);
-                    if (err == null) ok++; else fail++;
+                    if (err == null) ok++;
+                    else
+                    {
+                        fail++;
+                        // 账本销账失败要进聚合错误：否则 LastError 被后续调用覆盖，用户看不到「删了但没记账」（审核 C03）
+                        if (err.Contains("账本") && reasons.Count < 3) reasons.Add(err);
+                    }
                     // RemoveTempIp 成功时会 Forget；失败项保留供下次重试
                 }
             }
             finally { Release(); }
         }
         LastRollbackKept = kept;
+        if (reasons.Count > 0) Fail(string.Join("；", reasons.Distinct()));
         return (ok, fail);
     }
 }

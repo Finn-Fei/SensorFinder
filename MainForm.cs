@@ -100,6 +100,11 @@ internal sealed class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
 
         BuildUi();
+        // 显式无障碍名称（审核 UI-G）：讲述人/无障碍检查器需要能说出「这是什么输入」
+        _cmbNic.AccessibleName = "网卡选择";
+        _txtCustom.AccessibleName = "补充网段（逗号分隔，如 192.168.20）";
+        _grid.AccessibleName = "找到的设备结果表";
+        _log.AccessibleName = "过程说明日志";
         Resize += (_, _) => SyncRootHeight();   // 窗口尺寸变化时重算内容高度（不足则出滚动条）
         _hits.ListChanged += (_, _) => UpdateHitCount();
         RefreshNics();
@@ -408,7 +413,11 @@ internal sealed class MainForm : Form
         StyleButton(_btnRefresh, "刷新网卡");
         _btnRefresh.Margin = new Padding(0);
         // 扫描中途刷新会把网卡列表连选中项一起换掉：正在扫的 nic 对象、进度方块、计划文本全部脱节
-        _btnRefresh.Click += (_, _) => { if (_busy) { Log("扫描/监听进行中，先停止再刷新网卡。"); return; } RefreshNics(); };
+        _btnRefresh.Click += (_, _) =>
+        {
+            if (_busy || _quickBusy) { Log("扫描/监听或临时地址操作进行中，先等结束再刷新网卡。"); return; }
+            RefreshNics();
+        };
         body.Controls.Add(_btnRefresh, 3, 0);
 
         card.Controls.Add(body);
@@ -426,15 +435,21 @@ internal sealed class MainForm : Form
         methods.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         methods.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        // 两张卡等高（审核 V21）：各自 AutoFit 会一高一低，关掉后由行高（取较高者）统一。
-        // 卡内内容是静态的，不会因窗口缩放而长高，所以不会被裁。
+        // 两张卡等高（审核 V21），但高度必须由较高的真实内容决定（审核 UI-C）：
+        // 原实现关掉 AutoFit 后放在 AutoSize 行里 + Dock=Fill，实测稳定撑到 500px（卡内只有 220/240px），
+        // 首屏被白白吃掉约 250px。改为按卡内 body 的首选高度 + 内边距算自然高度，两卡取大者。
         var listenCard = (Card)BuildListenCard();
         var scanCard = (Card)BuildScanCard();
+        int needHeight = 0;
         foreach (var c in new[] { listenCard, scanCard })
         {
             c.AutoFitHeight = false;
-            c.Dock = DockStyle.Fill;
+            c.Dock = DockStyle.Top;            // 不用 Fill：AutoSize 表格里的 Fill 子控件会把行高撑得不可控
+            var inner = c.Controls.Count > 0 ? c.Controls[0] : null;
+            int h = (inner?.PreferredSize.Height ?? 0) + c.Padding.Top + c.Padding.Bottom;
+            needHeight = Math.Max(needHeight, h);
         }
+        foreach (var c in new[] { listenCard, scanCard }) c.Height = Math.Max(needHeight, 120);
         methods.Controls.Add(listenCard, 0, 0);
         methods.Controls.Add(scanCard, 1, 0);
         return methods;
@@ -581,17 +596,14 @@ internal sealed class MainForm : Form
             Text = "网段进度", Font = Theme.SectionTitle, ForeColor = Theme.TextPrimary,
             AutoSize = true, Margin = new Padding(0, 2, 10, 0),
         });
-        // 图例必须与方块实际显示一致：方块带 … / ✓ 前缀（色盲双通道），图例也要带（审核 V19）
+        // 图例必须与方块实际显示一致（符号 + 颜色双通道；审核 V19 / UI-B）。
+        // 原右侧「深绿方块 = …」与图例重复，去掉把宽度让给新增的已扫/跳过两种状态。
         titleRow.Controls.Add(LegendDot("待扫", Theme.SurfaceAlt, Theme.TextSecondary));
         titleRow.Controls.Add(LegendDot("… 正在扫", Theme.WarningSoft, Theme.Warning));
+        titleRow.Controls.Add(LegendDot("· 已扫无设备", Theme.SurfaceAlt, Theme.TextSecondary));
+        titleRow.Controls.Add(LegendDot("× 跳过", Theme.SurfaceAlt, Theme.Danger));
         titleRow.Controls.Add(LegendDot("✓ 找到设备", Theme.Success, Theme.TextInverse));
         body.Controls.Add(titleRow, 0, 0);
-
-        body.Controls.Add(new Label
-        {
-            Text = "深绿方块 = 该网段里有设备", Font = Theme.Body, ForeColor = Theme.TextSecondary,
-            AutoSize = true, Anchor = AnchorStyles.Right | AnchorStyles.Top, Margin = new Padding(0, 7, 0, 0),
-        }, 1, 0);
 
         _flowBoard.FlowDirection = FlowDirection.LeftToRight;
         _flowBoard.WrapContents = true;
@@ -790,6 +802,7 @@ internal sealed class MainForm : Form
         // 排序：BindingList 不支持自动排序，改为手动排序 + 自己画排序箭头
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.Programmatic;
         _grid.ColumnHeaderMouseClick += (_, e) => SortByColumn(e.ColumnIndex);
+        _grid.SelectionChanged += (_, _) => RefreshActions();   // 选中行变化 → 命令可用性（审核 UI-F）
 
         _emptyState.Dock = DockStyle.Fill;
         _emptyState.TextAlign = ContentAlignment.MiddleCenter;
@@ -1008,6 +1021,35 @@ internal sealed class MainForm : Form
         else { _lblNicInfo.Text = ""; _tip.SetToolTip(_lblNicInfo, ""); }
     }
 
+    /// <summary>
+    /// 命令可用性集中刷新（审核 UI-F）：没选中行时「复制 / 设为同网段 / 打开网页」不可点，
+    /// 没有临时地址时「撤销」不可点，无结果时「清空结果」不可点——避免点了只弹无意义提示。
+    /// 忙碌 / 启动清理 / 快速操作在途期间一律禁用会动地址或结果集的命令。
+    /// </summary>
+    private void RefreshActions()
+    {
+        if (_btnCopy.IsDisposed || _btnUndo.IsDisposed || _grid.IsDisposed) return;
+        bool sel = _grid.CurrentRow?.DataBoundItem is HitRow;
+        bool idle = !_busy && !_quickBusy && !_startupCleaning;
+        _btnCopy.Enabled = sel && idle;
+        _btnSet.Enabled = sel && idle;
+        _btnWeb.Enabled = sel && idle;
+        _btnUndo.Enabled = _addedIps.Count > 0 && idle;
+        _btnClearHits.Enabled = _hits.Count > 0 && !_busy && !_startupCleaning;
+    }
+
+    internal (bool Copy, bool Set, bool Web, bool Undo, bool Clear) AuditActions =>
+        (_btnCopy.Enabled, _btnSet.Enabled, _btnWeb.Enabled, _btnUndo.Enabled, _btnClearHits.Enabled);
+
+    internal void AuditRefreshActions() => RefreshActions();
+
+    internal void AuditSelectFirstRow()
+    {
+        if (_grid.Rows.Count == 0) return;
+        _grid.CurrentCell = _grid.Rows[0].Cells[0];
+        _grid.Rows[0].Selected = true;
+    }
+
     private void UpdateHitCount()
     {
         Ui(() =>
@@ -1028,6 +1070,7 @@ internal sealed class MainForm : Form
                     _resultBody.RowStyles[3].Height = 100 - gridPct;
                 }
             }
+            RefreshActions();
         });
     }
 
@@ -1243,6 +1286,7 @@ internal sealed class MainForm : Form
             _btnRefresh.Enabled = !cleaning;
             _btnClearHits.Enabled = !cleaning;
             _lblAdmin.Enabled = !cleaning;      // 提权会再触发一次回滚，清理期间不让点
+            RefreshActions();
         });
     }
 
@@ -1292,6 +1336,7 @@ internal sealed class MainForm : Form
             _btnRefresh.Enabled = !locked;   // C26：刷新网卡是与勾选/输入同级的配置入口，必须一起锁
             _btnSet.Enabled = !locked;       // C27：扫描期改「设为同网段」会和扫描抢同一个网卡的临时地址
             _btnClearHits.Enabled = !locked; // C36：扫描期清空结果会让「本次新增」计数失真
+            RefreshActions();                // 解锁后仍按「有无选中行 / 有无可撤销地址」收紧（审核 UI-F）
         });
     }
 
@@ -1359,7 +1404,9 @@ internal sealed class MainForm : Form
                 // 15 个方块反复伸缩、FlowLayoutPanel 换行位置抖动（审核 V14）
                 int wFound = TextRenderer.MeasureText("✓ " + s, Theme.BoardChip).Width;
                 int wScan = TextRenderer.MeasureText("… " + s, Theme.BoardChip).Width;
-                chip.ReserveWidth = Math.Max(wFound, wScan) + 16;
+                int wSkip = TextRenderer.MeasureText("× " + s, Theme.BoardChip).Width;
+                int wDot = TextRenderer.MeasureText("· " + s, Theme.BoardChip).Width;
+                chip.ReserveWidth = Math.Max(Math.Max(wFound, wScan), Math.Max(wSkip, wDot)) + 16;
                 if (found.Contains(s))
                 {
                     chip.State = ChipState.Found;
@@ -1388,13 +1435,16 @@ internal sealed class MainForm : Form
             {
                 ChipState.Found => (Theme.Success, Theme.TextInverse),       // 实心深绿 + 白字
                 ChipState.Scanning => (Theme.WarningSoft, Theme.Warning),
-                _ => (Theme.SurfaceAlt, Theme.TextSecondary),
+                ChipState.Skipped => (Theme.SurfaceAlt, Theme.Danger),       // 灰底红字：跳过/失败，不是「待扫」
+                _ => (Theme.SurfaceAlt, Theme.TextSecondary),                // Idle / DoneEmpty
             };
-            // 三种状态各自带符号，不只靠色相区分（色觉障碍下「黄/灰」「绿/黄」难辨，WCAG 1.4.1）
+            // 每种状态各自带符号，不只靠色相区分（色觉障碍下「黄/灰」「绿/黄」难辨，WCAG 1.4.1）
             chip.Text = state switch
             {
                 ChipState.Found => "✓ " + subnet,
                 ChipState.Scanning => "… " + subnet,
+                ChipState.DoneEmpty => "· " + subnet,                        // 已扫完、没发现设备（审核 UI-B）
+                ChipState.Skipped => "× " + subnet,                          // 被跳过（无空闲地址/地址没生效/冲突）
                 _ => subnet,
             };
             chip.Bold = true;
@@ -1572,17 +1622,19 @@ internal sealed class MainForm : Form
         {
             // IP 必须按数值段比，字典序会把 .10 排到 .9 前面
             "Ip" => (a, b) => IpKey(a.Ip).CompareTo(IpKey(b.Ip)),
-            "Subnet" => (a, b) => IpKey(a.Subnet).CompareTo(IpKey(b.Subnet)),
+            // 网段值是 a.b.c.x 形式，IpKey 要求四段数字会把所有网段当同值（审核 C16）
+            "Subnet" => (a, b) => SubnetKey(a.Subnet).CompareTo(SubnetKey(b.Subnet)),
             "Mac" => (a, b) => string.CompareOrdinal(a.Mac, b.Mac),
-            // 响应时间按数值比；"-"（无计时）始终排最后
-            "Latency" => (a, b) => LatencyKey(a.Latency).CompareTo(LatencyKey(b.Latency)),
+            // 响应时间按数值比；"-"（无计时）无论升降序都排最后（审核 C16）
+            "Latency" => (a, b) => CompareLatency(a.Latency, b.Latency, _sortAsc),
             "Vendor" => (a, b) => string.Compare(a.Vendor, b.Vendor, StringComparison.CurrentCulture),
             _ => (a, b) => string.Compare(a.Source, b.Source, StringComparison.CurrentCulture),
         };
 
         var sorted = _hits.ToList();
         sorted.Sort(cmp);
-        if (!_sortAsc) sorted.Reverse();
+        // 延迟列的比较器已自带升降方向（否则「无计时」会随 Reverse 跑到最前）；其余列仍靠整体反转
+        if (!_sortAsc && prop != "Latency") sorted.Reverse();
 
         // 重灌会丢选中行与滚动位置：先记下当前选中的 IP 与首行，灌完再按 IP 找回来（审核 V17）
         string? selectedIp = (_grid.CurrentRow?.DataBoundItem as HitRow)?.Ip;
@@ -1624,8 +1676,34 @@ internal sealed class MainForm : Form
         return (int.MaxValue, 0, 0, 0);   // 解析不了的排最后
     }
 
+    /// <summary>
+    /// 网段值形如 a.b.c.x（或 a.b.c）：按前三段数值比。原实现复用 IpKey（要求四段全是数字），
+    /// 所有网段都返回 (Max,0,0,0) → 网段排序等于没排（审核 C16）。
+    /// </summary>
+    internal static (int, int, int, int) SubnetKey(string? subnet)
+    {
+        var p = (subnet ?? "").Split('.');
+        if (p.Length >= 3 &&
+            int.TryParse(p[0], out var a) && int.TryParse(p[1], out var b) && int.TryParse(p[2], out var c))
+            return (a, b, c, 0);
+        return (int.MaxValue, 0, 0, 0);
+    }
+
+    /// <summary>
+    /// 延迟排序："-"（无计时）无论升降序都排最后，只翻转有值项的顺序（审核 C16）。
+    /// 原实现用 int.MaxValue 表示无计时，整体 Reverse 后会从「最后」变成「最前」，与承诺相反。
+    /// </summary>
+    internal static int CompareLatency(string? a, string? b, bool ascending)
+    {
+        bool ma = !int.TryParse(a, out var va), mb = !int.TryParse(b, out var vb);
+        if (ma && mb) return 0;
+        if (ma) return 1;
+        if (mb) return -1;
+        return ascending ? va.CompareTo(vb) : vb.CompareTo(va);
+    }
+
     private static int LatencyKey(string latency) =>
-        int.TryParse(latency, out var v) ? v : int.MaxValue;   // "-"（无计时）排最后
+        int.TryParse(latency, out var v) ? v : int.MaxValue;   // 历史辅助（保留兼容；排序已改用 CompareLatency）
 
     // ---------- 方法1：听自报 ----------
     private void BtnDump_Click(object? sender, EventArgs e)
@@ -1660,6 +1738,7 @@ internal sealed class MainForm : Form
     {
         if (_startupCleaning) { Log("正在清理上次残留的临时地址，请稍候再监听。"); return; }
         if (_busy) { _cts?.Cancel(); return; }
+        if (_quickBusy) { Log("正在设置/撤销临时地址，请稍候再监听。"); return; }   // 审核 C02：互斥不能再漏这半边
         if (SelectedNic() == null) return;
         _busy = true; _btnListen.Text = "停止监听"; _btnListen.Kind = BtnKind.Danger; _btnScan.Enabled = false;
         LockConfig(true);
@@ -1671,6 +1750,7 @@ internal sealed class MainForm : Form
         SetCurrent("监听中（不按网段，等设备通电自报）", run);
         Log("开始监听。现在把传感器断电 10 秒再插电（或反复插拔网线）。");
         Log($"只统计「{nic.Name}」这块网卡上的邻居；新出现的地址标「疑似通电自报」，同 IP 换 MAC 标「同 IP 换设备」。");
+        string endCurrent = "监听已停止";   // 终态文案（审核 UI-A）：原来 finally 不复位 _lblCurrent，停了还显示「监听中」
         try
         {
             // 本机所有接口的 IP 都要排除（不只是所选网卡），否则别的网卡自己的地址会被当成设备
@@ -1703,6 +1783,7 @@ internal sealed class MainForm : Form
             }
             if (!string.IsNullOrEmpty(ArpEngine.LastArpError))
             {
+                endCurrent = "监听已停止：连续读不到地址表";
                 Log("⚠ 连续 3 次读不到地址表，已停止监听。请确认网卡状态后重试。");
                 return;
             }
@@ -1716,6 +1797,7 @@ internal sealed class MainForm : Form
                 // 网卡被拔出/禁用后，读到的邻居恒为空，监听会「装聋」而不报错（审核 V07）
                 if (!ArpEngine.NicIndexExists(nic.Index))
                 {
+                    endCurrent = "监听已停止：网卡已拔出或被禁用";
                     Log("⚠ 所选网卡已拔出或被禁用，监听无法继续，已自动停止。请重新接好网卡、刷新网卡列表后再开始监听。");
                     break;
                 }
@@ -1743,10 +1825,13 @@ internal sealed class MainForm : Form
             Log("监听已停止。");
         }
         catch (OperationCanceledException) { Log("监听已停止。"); }
-        catch (Exception ex) { Log("监听出错：" + ex.Message); }
+        catch (Exception ex) { endCurrent = "监听出错，见过程说明"; Log("监听出错：" + ex.Message); }
         finally
         {
-            _busy = false; LockConfig(false); DisposeCurrentCts();
+            _busy = false; DisposeCurrentCts();
+            if (_runSeq == run) _runSeq++;        // 停止即作废本轮：迟到的差集/回调不得再改状态（审核 C09）
+            SetCurrent(endCurrent);               // 终态复位（审核 UI-A）：不再残留「监听中…」
+            LockConfig(false);
             Ui(() =>
             {
                 _btnListen.Text = "开始监听"; _btnListen.Kind = BtnKind.Primary; _btnScan.Enabled = true;
@@ -1790,6 +1875,7 @@ internal sealed class MainForm : Form
     {
         if (_startupCleaning) { Log("正在清理上次残留的临时地址，请稍候再扫描。"); return; }
         if (_busy) return;
+        if (_quickBusy) { Log("正在设置/撤销临时地址，请稍候再扫描。"); return; }   // 审核 C02：扫描不认在途的设为同网段/撤销
         var nic = SelectedNic(); if (nic == null) return;
         foreach (var raw in _txtCustom.Text.Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries))
             if (ArpEngine.ParseSubnet(raw) == null) Log($"网段写法没看懂：{raw}（示例：192.168.20）");
@@ -1801,10 +1887,28 @@ internal sealed class MainForm : Form
         var needAdmin = subnets.Any(s => !nic.Ipv4.Any(ip => ArpEngine.ToSubnet(ip) == s));
         if (needAdmin && !ArpEngine.IsAdmin())
         {
-            Log("扫其他网段需要管理员权限。点右上角“非管理员”按钮重启工具即可。");
-            var ask = MessageBox.Show("扫多个网段需要管理员权限。现在重启工具并申请权限？", "需要管理员", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (ask == DialogResult.Yes) Elevate();
-            return;
+            // 默认全选「当前 + 常见网段」，非管理员一上来就被整体拦住（审核 UI-D）：
+            // 给出「只扫当前网段」的一键出口，别让只想扫直连网段的人被迫走 UAC。
+            var localOnly = subnets.Where(s => nic.Ipv4.Any(ip => ArpEngine.ToSubnet(ip) == s)).ToList();
+            if (localOnly.Count == 0)
+            {
+                Log("扫其他网段需要管理员权限。点右上角“非管理员”按钮重启工具即可。");
+                var ask0 = MessageBox.Show("这次要扫的网段都需要管理员权限。现在重启工具并申请权限？", "需要管理员",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (ask0 == DialogResult.Yes) Elevate();
+                return;
+            }
+            int skippedN = subnets.Count - localOnly.Count;
+            var ask = MessageBox.Show(
+                $"要扫的 {subnets.Count} 个网段里有 {skippedN} 个不是当前网段，需要管理员权限。\n\n" +
+                $"「是」：重启工具并申请管理员权限，扫全部 {subnets.Count} 个网段\n" +
+                $"「否」：只扫当前网段（{localOnly.Count} 个，无需管理员）\n" +
+                "「取消」：先不扫",
+                "需要管理员", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (ask == DialogResult.Cancel) return;
+            if (ask == DialogResult.Yes) { Elevate(); return; }
+            subnets = localOnly;
+            Log($"未提权：只扫当前网段 {localOnly.Count} 个（其余 {skippedN} 个需要管理员，已跳过）。");
         }
 
         _busy = true; _btnScan.Enabled = false; _btnListen.Enabled = false; _btnStop.Enabled = true;
@@ -1846,7 +1950,7 @@ internal sealed class MainForm : Form
                     var cache = ArpEngine.ReadArpCache();
                     var pick = await ArpEngine.PickFreeHostAsync(s, nic, cache, ct);
                     temp = pick.Ip;
-                    if (temp == null) { Log($"网段 {s}.x 没有可用的临时地址（候选均被占用），跳过该网段。"); continue; }
+                    if (temp == null) { Log($"网段 {s}.x 没有可用的临时地址（候选均被占用），跳过该网段。"); ChipMark(s, ChipState.Skipped); continue; }
                     if (pick.Uncertain) Log($"⚠ 网段 {s}.x 的候选地址都无法确认是否空闲，先试 {temp}；若结果异常请留意地址冲突。");
                     string? addErr;
                     try
@@ -1855,8 +1959,10 @@ internal sealed class MainForm : Form
                     }
                     catch (OperationCanceledException)
                     {
-                        // 取消可能落在 netsh 已改完配置之后：尽力撤销，避免留下没登记的临时地址
-                        ArpEngine.RemoveTempIp(nic.Name, temp);
+                        // 取消可能落在 netsh 已改完配置之后：尽力撤销，避免留下没登记的临时地址。
+                        // 撤销失败也要保留进清单，交给 finally 再试（审核 C10：原实现丢掉返回值，失败项从此无人知道）
+                        var undoErr = ArpEngine.RemoveTempIp(nic.Name, temp);
+                        if (undoErr != null) added.Add((nic.Name, temp));
                         throw;
                     }
                     if (addErr != null)
@@ -1866,6 +1972,7 @@ internal sealed class MainForm : Form
                         if (ArpEngine.QueryLocalAddress(temp) != ArpEngine.AddressState.Missing)
                             added.Add((nic.Name, temp));
                         Log($"网段 {s}.x 无法临时加入（{addErr}），跳过。");
+                        ChipMark(s, ChipState.Skipped);
                         continue;
                     }
                     added.Add((nic.Name, temp));
@@ -1875,19 +1982,29 @@ internal sealed class MainForm : Form
                     var state = await ArpEngine.WaitAddressSettledAsync(temp, 1500, ct: ct);
                     if (state == ArpEngine.AddressState.Duplicate)
                     {
-                        Log($"⚠ 临时地址 {temp} 与 {s}.x 上其它设备冲突，已撤销并跳过该网段（避免把对方顶掉线）。");
-                        await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
-                        added.RemoveAll(x => x.Ip == temp);
-                        ChipMark(s, ChipState.Idle);
+                        // 撤销结果必须看：删失败还从清单移除，就失去重试入口、日志却谎称「已撤销」（审核 C10）
+                        var rmErr = await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
+                        if (rmErr == null)
+                        {
+                            Log($"⚠ 临时地址 {temp} 与 {s}.x 上其它设备冲突，已撤销并跳过该网段（避免把对方顶掉线）。");
+                            added.RemoveAll(x => x.Ip == temp);
+                        }
+                        else Log($"⚠ 临时地址 {temp} 与 {s}.x 上其它设备冲突，但撤销失败：{rmErr}；已保留在撤销清单，结束时会再试。");
+                        ChipMark(s, ChipState.Skipped);
                         continue;
                     }
                     if (state != ArpEngine.AddressState.Ready)
                     {
                         // 状态不同，排查方向完全不同（审核 V03）：Tentative 是环境慢，Missing 是没加上
-                        Log("⚠ " + ArpEngine.ExplainNotReady(state, temp, 4000));
-                        await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
-                        added.RemoveAll(x => x.Ip == temp);
-                        ChipMark(s, ChipState.Idle);
+                        var why = ArpEngine.ExplainNotReady(state, temp, 4000);
+                        var rmErr = await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
+                        if (rmErr == null)
+                        {
+                            Log("⚠ " + why);
+                            added.RemoveAll(x => x.Ip == temp);
+                        }
+                        else Log("⚠ " + why.Replace("已撤销并跳过该网段", "撤销失败（已保留在撤销清单，结束时再试）") + $" 撤销错误：{rmErr}");
+                        ChipMark(s, ChipState.Skipped);
                         continue;
                     }
 
@@ -1927,18 +2044,23 @@ internal sealed class MainForm : Form
                             try
                             {
                                 bool found = ArpEngine.TryArp(target, probeSrc, out var mac, out var ms);
-                                // 取消后不再写任何 UI：否则窗口关闭后仍会往已释放控件投递
-                                if (ct.IsCancellationRequested) break;
+                                // 取消/换代后不再写任何计数与 UI（审核 C09）：旧轮迟到的结果不能污染新一轮
+                                if (ct.IsCancellationRequested || run != Volatile.Read(ref _runSeq)) break;
                                 if (found) AddHit(target, mac, "主动扫描", ms, run);
-                                var n = Interlocked.Increment(ref _scanned);
-                                if (n % 5 == 0) UiRun(() =>
+                                int n = 0;
+                                if (run == Volatile.Read(ref _runSeq)) n = Interlocked.Increment(ref _scanned);
+                                if (n > 0 && n % 5 == 0) UiRun(() =>
                                 {
                                     _progress.Value = Math.Min(100, (int)(n * 100L / Math.Max(1, total)));
                                     if (!_lblScanned.IsDisposed)
                                         _lblScanned.Text = $"已扫 {n}/{total}（{Volatile.Read(ref _inflight)} 个在问）";
                                 });
                             }
-                            finally { Interlocked.Decrement(ref _inflight); }
+                            finally
+                            {
+                                // 只减自己这一轮的计数：上一轮的线程晚退出，不能把新一轮的在问数减成负数（审核 C09）
+                                if (run == Volatile.Read(ref _runSeq)) Interlocked.Decrement(ref _inflight);
+                            }
                         }
                     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
                 }
@@ -1955,7 +2077,7 @@ internal sealed class MainForm : Form
                 await Task.WhenAll(loops).WaitAsync(ct);
 
                 if (!_subnetChips.TryGetValue(s, out var chip) || chip.State != ChipState.Found)
-                    ChipMark(s, ChipState.Idle);
+                    ChipMark(s, ChipState.DoneEmpty);   // 扫完无设备：与「未扫」区分（审核 UI-B）
                 if (temp != null)
                 {
                     var err = await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
@@ -1971,12 +2093,16 @@ internal sealed class MainForm : Form
         }
         catch (OperationCanceledException)
         {
+            // 中断在扫的网段不算「已扫完」：从「正在扫」退回待扫，已完成网段的 · / ✓ 保留（审核 UI-B）
+            foreach (var kv in _subnetChips.ToList())
+                if (kv.Value.State == ChipState.Scanning) MarkChip(kv.Key, ChipState.Idle);
             SetCurrent("已停止");
             Log($"扫描已停止（已探测 {_scanned} 个地址，本次新增 {_hits.Count - hitsAtStart} 条）。");
         }
         catch (Exception ex) { SetCurrent("出错，见过程说明"); Log("扫描出错：" + ex.Message); }
         finally
         {
+            if (_runSeq == run) _runSeq++;     // 本轮结束即作废：迟到的命中/计数不得再改状态（审核 C09）
             int ok = 0;
             // 撤销失败项必须由这里直接记账，不能靠账本反查（TempIpJournal.IsClean）判断：
             // 账本本身写失败时反查会返回「干净」，撤销失败的地址反而被漏出清单（审核 C23 的连锁后果）。
@@ -2043,7 +2169,15 @@ internal sealed class MainForm : Form
             var state = await ArpEngine.WaitAddressSettledAsync(temp, 1500);
             if (state != ArpEngine.AddressState.Ready)
             {
-                await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
+                // 撤销结果必须看：删失败还报「已撤销」，用户就失去重试入口（审核 C10）
+                var rmErr = await ArpEngine.RemoveTempIpAsync(nic.Name, temp, CancellationToken.None);
+                if (rmErr != null)
+                {
+                    _addedIps.Add((nic.Name, temp));   // 保留在撤销清单，用户可点「撤销临时地址」重试
+                    MessageBox.Show($"临时地址 {temp} 不符合使用条件，且自动撤销失败：{rmErr}\n\n已放入「撤销临时地址」清单，请点它重试。",
+                        "未能设置且撤销失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 MessageBox.Show(state == ArpEngine.AddressState.Duplicate
                         ? $"地址 {temp} 与网络上其它设备冲突，已撤销。请换一个网段或先在路由器上确认空闲地址。"
                         : ArpEngine.ExplainNotReady(state, temp, 4000),
@@ -2059,13 +2193,14 @@ internal sealed class MainForm : Form
             Log($"已给电脑加了同网段地址 {temp}。现在可以用你的软件/浏览器访问传感器 {h.Ip} 了。");
             MessageBox.Show($"完成。\n\n电脑临时地址：{temp}\n传感器地址：{h.Ip}\n\n现在可以去连传感器了。", "已设置为同一网段", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        finally { _quickBusy = false; }
+        finally { _quickBusy = false; RefreshActions(); }
     }
 
     private async void BtnUndo_Click(object? sender, EventArgs e)
     {
         if (_quickBusy) return;
         if (_startupCleaning) { Log("正在清理上次残留的临时地址，请稍候再撤销。"); return; }
+        if (_busy) { Log("扫描/监听进行中，先停止再撤销临时地址。"); return; }   // 审核 C02：撤销原先不检查 _busy
         if (_addedIps.Count == 0) { Log("当前没有工具添加的临时地址。"); return; }
         _quickBusy = true;
         try
@@ -2088,7 +2223,7 @@ internal sealed class MainForm : Form
                     "部分未撤销", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             else if (pending.Count > 0) Log("临时地址已全部撤销。");
         }
-        finally { _quickBusy = false; }
+        finally { _quickBusy = false; RefreshActions(); }
     }
 
     private void BtnWeb_Click(object? sender, EventArgs e)
@@ -2131,8 +2266,9 @@ internal sealed class MainForm : Form
         _sortAsc = true;
         foreach (DataGridViewColumn c in _grid.Columns) c.HeaderCell.SortGlyphDirection = SortOrder.None;
         UpdateHitCount();
-        // 网段方块的绿块是由命中推导的，清空后必须重算，否则还停在「已找到」
-        foreach (var s in _subnetChips.Keys.ToList()) MarkChip(s, ChipState.Idle);
+        // 清空命中不该把「已扫过」抹成「未扫」：只把命中绿块转成「已扫无设备」，其余覆盖状态保留（审核 UI-B）
+        foreach (var kv in _subnetChips.ToList())
+            if (kv.Value.State == ChipState.Found) MarkChip(kv.Key, ChipState.DoneEmpty);
         Log($"已清空 {n} 条结果（日志与你添加的临时地址都不受影响）。");
     }
 
@@ -2155,8 +2291,21 @@ internal sealed class MainForm : Form
             return;
         }
 
-        // 启动清理还在跑就先等它结束（有界 15s），避免两个 RollbackAll 抢账本锁互相等 3 秒
-        try { _startupCleanup?.Wait(15000); } catch { }
+        // 启动清理还在跑：有界等它结束（最多 15s）。超时也不启动第二轮 RollbackAll——
+        // 后台清理全程持有账本锁，再调 RollbackAll 会无界阻塞 UI（审核 C06；每条 netsh 最坏约 6s）。
+        // 此时直接退出：后台线程随进程结束，账本记录保留，下次启动继续回滚（netsh 与销账都幂等）。
+        if (_startupCleanup != null && !_startupCleanup.IsCompleted)
+        {
+            bool done = false;
+            try { done = _startupCleanup.Wait(15000); } catch { }
+            if (!done)
+            {
+                if (!_log.IsDisposed)
+                    _log.AppendText($"[{DateTime.Now:HH:mm:ss}] 启动清理仍在进行，临时地址账本已保留，下次启动会继续清理。{Environment.NewLine}");
+                base.OnFormClosing(e);
+                return;
+            }
+        }
 
         // 关键：不能依赖 async finally 回滚——进程随之退出，continuation 不会执行。
         // 账本里剩余的地址在这里同步清理（netsh 是同步进程调用，不依赖消息泵）。

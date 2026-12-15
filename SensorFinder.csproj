@@ -8,11 +8,10 @@
     <Nullable>enable</Nullable>
     <AssemblyName>SensorFinder</AssemblyName>
     <RootNamespace>SensorFinder</RootNamespace>
-    <!-- 版本号唯一来源：改这里即可，Assembly/File/信息版本同步生成；历史见 CHANGELOG.md -->
-    <Version>2.0.22</Version>
-    <AssemblyVersion>2.0.22.0</AssemblyVersion>
-    <FileVersion>2.0.22.0</FileVersion>
-    <InformationalVersion>2.0.22 (2026-12-09) · P3 收尾：交互语义、排版一致性与口径提示</InformationalVersion>
+    <!-- 版本号唯一来源：只改 <Version>；Assembly/File/信息版本由 SDK 从 Version 派生（审核 C18）。
+         原实现另写 AssemblyVersion/FileVersion/InformationalVersion 三行，-p:Version 覆盖时它们不联动。
+         app.manifest 需手工同步，由 sf_verify 的「版本一致性」断言把关。历史见 CHANGELOG.md -->
+    <Version>2.0.23</Version>
     <Authors>KingFei</Authors>
     <Description>网线直连传感器 IP 查找器（ARP 自报监听 + 网段扫描）</Description>
     <ApplicationIcon>AppIcon.ico</ApplicationIcon>

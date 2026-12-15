@@ -11,6 +11,34 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 审计/截图/自检等非生产入口的副作用隔离（审核 C05）：一律把回滚账本指向本次临时沙盒。
+        // 否则在开发机上跑 --layout / --shot / --audit-ui 时，OnShown 的启动清理与关窗回滚
+        // 会读写真实账本、甚至真的删掉上次扫描残留的临时地址——验证过程就会改动用户的网络现场。
+        string? sandbox = null;
+        if (args.Length > 0 && IsAuditMode(args[0]))
+        {
+            sandbox = Path.Combine(Path.GetTempPath(), "sf_audit_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(sandbox);
+            TempIpJournal.PathOverride = Path.Combine(sandbox, "pending_ips.txt");
+        }
+        try { return Run(args); }
+        finally
+        {
+            if (sandbox != null)
+            {
+                TempIpJournal.PathOverride = null;
+                try { Directory.Delete(sandbox, true); } catch { }
+            }
+        }
+    }
+
+    /// <summary>非生产入口（自检 / 审计 / 截图 / 文档配图 / 调试演示）。生产运行与 --elevated-restart 不在其中。</summary>
+    private static bool IsAuditMode(string arg) => arg.ToLowerInvariant() is
+        "--selftest" or "--layout" or "--layout-history" or "--shot" or "--shot-demo" or "--history"
+        or "--demo" or "--audit-startup" or "--audit-ui" or "--audit-gdi";
+
+    private static int Run(string[] args)
+    {
         if (args.Length > 0 && args[0].Equals("--selftest", StringComparison.OrdinalIgnoreCase))
             return SelfTest.Run();
         if (args.Length > 0 && args[0].Equals("--layout", StringComparison.OrdinalIgnoreCase))
@@ -486,6 +514,83 @@ internal static class SelfTest
             try { Directory.Delete(capDir, true); } catch { }
         }
 
+        // === 账本满额边界（守护 C08：恰 256 条是满额合法，出现第 257 条才是截断）===
+        var edgeDir = Path.Combine(Path.GetTempPath(), "sf_edge_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(edgeDir);
+            var edgePath = Path.Combine(edgeDir, "pending_ips.txt");
+            TempIpJournal.PathOverride = edgePath;
+            string MakeRows(int count) => string.Join("\n", Enumerable.Range(1, count).Select(i => $"网卡{i}|10.77.{i / 256}.{i % 256}|scan"));
+            File.WriteAllText(edgePath, MakeRows(256));
+            bool rec256 = TempIpJournal.Record("网卡Z", "10.77.9.9");
+            int after256 = File.ReadAllLines(edgePath).Length;
+            Check("账本恰 256 条：不算截断，可继续登记（256→257）", rec256 && after256 == 257,
+                $"recorded={rec256} 文件行数={after256} err={TempIpJournal.LastError ?? "null"}");
+            File.WriteAllText(edgePath, MakeRows(256));
+            bool forgot256 = TempIpJournal.Forget("网卡1", "10.77.0.1");
+            Check("账本恰 256 条：Forget 可销账并收缩到 255", forgot256 && TempIpJournal.Snapshot().Count == 255,
+                $"forgot={forgot256} 剩余={TempIpJournal.Snapshot().Count} err={TempIpJournal.LastError ?? "null"}");
+
+            File.WriteAllText(edgePath, MakeRows(257));
+            bool rec257 = TempIpJournal.Record("网卡Y", "10.77.1.2");
+            int after257 = File.ReadAllLines(edgePath).Length;
+            Check("账本 257 条：截断 fail-closed（拒绝写入且不丢行）", !rec257 && after257 == 257 && (TempIpJournal.LastError ?? "").Contains("上限"),
+                $"recorded={rec257} 文件行数={after257} err={TempIpJournal.LastError ?? "null"}");
+
+            // === 销账失败必须上报（守护 C03：删了地址但没销账 → 不能报「已撤销」）===
+            File.WriteAllText(edgePath, "网卡1|10.77.0.1|scan\n");
+            File.SetAttributes(edgePath, FileAttributes.ReadOnly);
+            bool forgotRo = TempIpJournal.Forget("网卡1", "10.77.0.1");
+            string? warn = ArpEngine.ForgetAfterRemoved("网卡1", "10.77.0.1", deleteOk: true, deleteErr: null);
+            bool recKept = TempIpJournal.Snapshot().Any(x => x.Ip == "10.77.0.1");
+            Check("销账失败不得当成功（返回可读警告，记录保留）",
+                !forgotRo && warn != null && warn.Contains("账本") && recKept,
+                $"forgot={forgotRo} warn={warn ?? "null"} 记录保留={recKept}");
+            File.SetAttributes(edgePath, FileAttributes.Normal);
+            bool forgetAgain = TempIpJournal.Forget("网卡1", "10.77.0.1");
+            Check("账本可写后重试销账成功（自愈）", forgetAgain && TempIpJournal.Snapshot().Count == 0,
+                $"ok={forgetAgain} 剩余={TempIpJournal.Snapshot().Count}");
+        }
+        finally
+        {
+            TempIpJournal.PathOverride = null;
+            try { if (File.Exists(Path.Combine(edgeDir, "pending_ips.txt"))) File.SetAttributes(Path.Combine(edgeDir, "pending_ips.txt"), FileAttributes.Normal); } catch { }
+            try { Directory.Delete(edgeDir, true); } catch { }
+        }
+
+        // === RunNetsh 读流有界（守护 C15：进程退出后管道不 EOF 不能把调用方挂住）===
+        {
+            var never = new TaskCompletionSource<string>().Task;   // 永不完成：模拟孙进程占着管道写端
+            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+            string got = ArpEngine.CollectBounded(never, Task.FromResult("tail"), 120);
+            sw2.Stop();
+            Check("netsh 读流有界（不 EOF 也按时返回，只取已完成部分）",
+                sw2.ElapsedMilliseconds < 3000 && got == "tail", $"耗时 {sw2.ElapsedMilliseconds}ms 结果「{got}」");
+        }
+
+        // === 地址状态映射与排序键（守护 C12 / C16）===
+        Check("地址状态映射：Invalid/未知不得当成 Ready（C12）",
+            ArpEngine.MapDadState(DuplicateAddressDetectionState.Invalid) != ArpEngine.AddressState.Ready &&
+            ArpEngine.MapDadState((DuplicateAddressDetectionState)99) != ArpEngine.AddressState.Ready &&
+            ArpEngine.MapDadState(DuplicateAddressDetectionState.Preferred) == ArpEngine.AddressState.Ready &&
+            ArpEngine.MapDadState(DuplicateAddressDetectionState.Duplicate) == ArpEngine.AddressState.Duplicate,
+            "Invalid→非Ready / 未知→非Ready / Preferred→Ready / Duplicate→Duplicate");
+        {
+            var subkeys = new[] { "192.168.10.x", "192.168.2.x", "10.0.0.x" };
+            var srt = subkeys.OrderBy(MainForm.SubnetKey).ToArray();
+            Check("网段排序键：.2 排在 .10 前且各网段可区分（C16）",
+                srt.SequenceEqual(new[] { "10.0.0.x", "192.168.2.x", "192.168.10.x" }), string.Join(" < ", srt));
+            var lat = new[] { "47", "-", "12", "-" };
+            var cmpAsc = Comparer<string>.Create((a, b) => MainForm.CompareLatency(a, b, true));
+            var cmpDesc = Comparer<string>.Create((a, b) => MainForm.CompareLatency(a, b, false));
+            var ascL = lat.OrderBy(x => x, cmpAsc).ToArray();
+            var descL = lat.OrderBy(x => x, cmpDesc).ToArray();
+            Check("延迟排序：无计时 '-' 升降序都排最后（C16）",
+                ascL.SequenceEqual(new[] { "12", "47", "-", "-" }) && descL.SequenceEqual(new[] { "47", "12", "-", "-" }),
+                $"升序={string.Join(",", ascL)} 降序={string.Join(",", descL)}");
+        }
+
         Console.WriteLine($"=== 自检结束：失败 {fail} 项 ===");
         return fail == 0 ? 0 : 1;
     }
@@ -726,6 +831,14 @@ internal static class UiAudit
                     Check(name, ok, detail);
                 }
 
+                // ---- 0. 审计副作用隔离（审核 C05）----
+                C("审计模式已隔离真实账本（临时沙盒）",
+                    TempIpJournal.PathForAudit != null && TempIpJournal.PathForAudit != TempIpJournal.DefaultPathForAudit,
+                    $"账本={TempIpJournal.PathForAudit ?? "null（真实路径！）"}");
+                f.AuditRefreshActions();
+                C("初始空状态：命令全部禁用（审核 UI-F）",
+                    f.AuditActions == (false, false, false, false, false), $"actions={f.AuditActions}");
+
                 // ---- 1. MarkChip 轮次守卫 ----
                 f.AuditEnsurePlan();
                 string subnet = f.AuditFirstSubnet();
@@ -764,6 +877,12 @@ internal static class UiAudit
                 f.AuditAddHit("192.168.77.12");
                 f.AuditSeedAddedIp();
                 int before = f.HitCountForAudit;
+                f.AuditSelectFirstRow();
+                f.AuditRefreshActions();
+                C("选中行后：复制/设为同网段/打开网页可用（审核 UI-F）",
+                    f.AuditActions.Copy && f.AuditActions.Set && f.AuditActions.Web, $"actions={f.AuditActions}");
+                C("有临时地址/有结果：撤销与清空可用（审核 UI-F）",
+                    f.AuditActions.Undo && f.AuditActions.Clear, $"actions={f.AuditActions}");
                 f.AuditClearHits();                       // 第一次点击：只武装
                 C("第一次点击只武装、不清空",
                   f.HitCountForAudit == before && f.AuditClearLabel() != "清空结果",
@@ -773,6 +892,9 @@ internal static class UiAudit
                   f.HitCountForAudit == 0 && f.AuditClearLabel() == "清空结果",
                   $"命中 {f.HitCountForAudit}，按钮文字「{f.AuditClearLabel()}」");
                 C("清空结果不动临时地址撤销清单", f.AddedIpCountForAudit == 1, $"撤销清单 {f.AddedIpCountForAudit} 条");
+                f.AuditRefreshActions();
+                C("清空后：清空/复制/网页禁用（空表无选中）",
+                    !f.AuditActions.Clear && !f.AuditActions.Copy && !f.AuditActions.Web, $"actions={f.AuditActions}");
 
                 // ---- 5. 方块宽度不随状态变化（审核 V14）----
                 f.AuditEnsurePlan();
@@ -781,8 +903,18 @@ internal static class UiAudit
                 f.AuditMark(sn, ChipState.Idle, runW); int w0 = f.AuditChipWidth(sn);
                 f.AuditMark(sn, ChipState.Scanning, runW); int w1 = f.AuditChipWidth(sn);
                 f.AuditMark(sn, ChipState.Found, runW); int w2 = f.AuditChipWidth(sn);
-                C("方块宽度不随状态变化（消除换行抖动）", w0 > 0 && w0 == w1 && w1 == w2,
-                  $"Idle={w0} Scanning={w1} Found={w2}");
+                f.AuditMark(sn, ChipState.DoneEmpty, runW); int w3 = f.AuditChipWidth(sn);
+                f.AuditMark(sn, ChipState.Skipped, runW); int w4 = f.AuditChipWidth(sn);
+                C("方块宽度不随状态变化（含新增 已扫/跳过 两态）", w0 > 0 && w0 == w1 && w1 == w2 && w2 == w3 && w3 == w4,
+                  $"Idle={w0} Scanning={w1} Found={w2} DoneEmpty={w3} Skipped={w4}");
+
+                // ---- 6. 清空命中不抹掉「已扫」覆盖状态（审核 UI-B）----
+                int runC = f.AuditBumpRun();
+                f.AuditMark(sn, ChipState.Found, runC);
+                f.AuditAddHit("192.168.88.9");
+                f.AuditClearHits(); f.AuditClearHits();   // 武装 + 确认
+                C("清空命中后绿块转为已扫无设备（不退回未扫）", f.AuditChipState(sn) == ChipState.DoneEmpty,
+                  $"state={f.AuditChipState(sn)}");
 
                 // ---- 4. AddHit 轮次守卫与每轮计数重置（审核 V10）----
                 f.AuditSeedCounters(42, 7);
