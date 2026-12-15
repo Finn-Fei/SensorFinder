@@ -9,7 +9,7 @@
   <code>v2.0.22</code> · <code>Windows 10/11</code> · <code>.NET 9 / WinForms</code> · <code>零第三方依赖</code> · <code>47 项自检</code> · <code>2026-12 更新</code>
 </p>
 
-<img src="docs/images/01-main.png" width="920" alt="SensorFinder 主界面">
+<p align="center"><img src="docs/images/01-main.png" width="920" alt="SensorFinder 主界面"></p>
 
 ---
 
@@ -38,7 +38,7 @@
 
 先看这张表选方法，再往下看细节。
 
-| 你的情况 | 用哪个方法 | 要管理员吗 | 会不会改网络 | 大概耗时 |
+| 你的情况 | 用哪个方法 | 要管理员？ | 会改网络？ | 耗时 |
 |---|---|---|---|---|
 | 传感器刚插上，**不知道 IP** | 方法 1 · 监听 | 否 | 否 | 断电 10 秒再插电即可 |
 | 传感器一直通电，**IP 固定但不在本机网段** | 方法 2 · 主动扫描 | 扫别网段要 | 会（临时加一个地址，结束撤销） | 一个 /24 约十几秒 |
@@ -52,7 +52,7 @@
 
 ## 2. 快速上手（30 秒）
 
-<img src="docs/images/flow.png" width="920" alt="快速上手流程图">
+<p align="center"><img src="docs/images/flow.png" width="920" alt="快速上手流程图"></p>
 
 | 步骤 | 做什么 | 在界面哪里 |
 |---|---|---|
@@ -75,7 +75,7 @@ dotnet build -c Release
 
 ## 3. 两种方法怎么工作
 
-<img src="docs/images/methods.png" width="920" alt="两种方法原理对比">
+<p align="center"><img src="docs/images/methods.png" width="920" alt="两种方法原理对比"></p>
 
 |  | 方法 1 · 监听 | 方法 2 · 主动扫描 |
 |---|---|---|
@@ -89,7 +89,7 @@ dotnet build -c Release
 
 ## 4. 界面导览
 
-<img src="docs/images/02-results.png" width="920" alt="结果界面（演示数据）">
+<p align="center"><img src="docs/images/02-results.png" width="920" alt="结果界面（演示数据）"></p>
 
 | 区域 | 作用 | 关键点 |
 |---|---|---|
@@ -103,7 +103,7 @@ dotnet build -c Release
 
 ### 小屏也能用
 
-<img src="docs/images/04-small.png" width="780" alt="900x600 小屏下的界面">
+<p align="center"><img src="docs/images/04-small.png" width="780" alt="900x600 小屏下的界面"></p>
 
 窗口可滚动，布局不压缩、不重叠（布局门禁对 4 种尺寸逐个核对过）。
 
@@ -111,7 +111,7 @@ dotnet build -c Release
 
 连点标题 3 次可打开（彩蛋）：
 
-<img src="docs/images/03-history.png" width="780" alt="更新历史窗口">
+<p align="center"><img src="docs/images/03-history.png" width="780" alt="更新历史窗口"></p>
 
 ---
 
@@ -199,7 +199,7 @@ dotnet build -c Release
 
 一条命令跑完 8 个环节，任何一项不达标退出码非 0：
 
-<img src="docs/images/06-gate.png" width="920" alt="门禁运行实录">
+<p align="center"><img src="docs/images/06-gate.png" width="920" alt="门禁运行实录"></p>
 
 ```powershell
 python tools\sf_verify.py
