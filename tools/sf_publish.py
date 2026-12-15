@@ -51,7 +51,7 @@ def git(*args, proxy=None, timeout=300):
     return run(cmd, timeout=timeout)
 
 
-def url_status(url, timeout=30, retries=3):
+def url_status(url, timeout=12, retries=2):
     """先直连再走环境代理，并重试。
 
     两个坑（都是实测踩的）：
@@ -205,9 +205,12 @@ def verify():
     for name, cfg in HOSTS.items():
         token = cred_token(cfg["host"])
         bad_imgs = []
+        from concurrent.futures import ThreadPoolExecutor
         broken, unverifiable = [], []
-        for path in imgs:
-            st = url_status(cfg["raw"].format(path=path))
+        # 并发查（7 张图串行 × 每次最坏 12s×2 通路×2 次 = 太慢，实测把一轮校验拖到几分钟）
+        with ThreadPoolExecutor(max_workers=7) as ex:
+            results_img = list(ex.map(lambda pth: (pth, url_status(cfg["raw"].format(path=pth))), imgs))
+        for path, st in results_img:
             if st == 200:
                 continue
             if st == 404:
