@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+ body{margin:0;width:1400px;background:#0F172A;font-family:"Cascadia Mono","Consolas",monospace}
+ .win{padding:18px 22px 20px}
+ .bar{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+ .dot{width:12px;height:12px;border-radius:50%}
+ .t{margin-left:10px;color:#94A3B8;font-size:14px;font-family:"Microsoft YaHei",sans-serif}
+ pre{margin:0;color:#E2E8F0;font-size:14.5px;line-height:1.62;white-space:pre-wrap}
+</style></head><body><div class="win">
+ <div class="bar"><div class="dot" style="background:#FF5F57"></div><div class="dot" style="background:#FEBC2E"></div>
+ <div class="dot" style="background:#28C840"></div><div class="t">python tools\sf_verify.py &nbsp;&mdash;&nbsp; 门禁运行实录（真实输出）</div></div>
+ <pre>真实 DPI = 168（缩放 1.75）  exe = SensorFinder.exe
+【主窗口：用户真实可见的窗口状态】
+  默认 1180x981: 控件总数 103，问题 0 条（dpi=168 scale=1.75 actual=2065x1716 autoScroll=True 叠放层=1）  OK
+  最大化 1646x1029: 控件总数 103，问题 0 条（dpi=168 scale=1.75 actual=2880x1800 autoScroll=True 叠放层=1）  OK
+  小屏 1024x686: 控件总数 103，问题 0 条（dpi=168 scale=1.75 actual=1792x1200 autoScroll=True 叠放层=1）  OK
+  最小 900x600: 控件总数 103，问题 0 条（dpi=168 scale=1.75 actual=1575x1050 autoScroll=True 叠放层=1）  OK
+【更新历史窗口】
+  更新历史: 控件总数 8，问题 0 条（dpi=168 scale=1.75 actual=1575x1365 autoScroll=False 叠放层=0）  OK
+【门禁自检：空输入必须变红】
+  空输入应被拒: 退出码 2：[门禁失败] stdin 为空：没有拿到任何布局数据（窗口可能构造崩溃或程序未启动）  OK
+【自检】
+  selftest: === 自检结束：失败 0 项 ===  OK
+【控件释放：重建 100 轮网段方块】
+  释放审计: 退出码 0；USER 前=127 后=126 增长=-1（判据 ≤ 60；退化为 Clear() 同场景实测 +769）  OK
+【UI 行为：轮次守卫 / 日志上限 / 清空结果】
+  UI 行为审计: === UI 审计结束：失败 0 项 ===  OK
+【启动清理与提权交接】
+  启动/交接审计: === 启动/交接审计结束：失败 0 项 ===  OK
+【像素：主题色落地 / 右侧留白 / 文字与卡片】
+  像素审计: 退出码 0；结论: 全部通过  OK
+结论: 全部通过</pre></div></body></html>

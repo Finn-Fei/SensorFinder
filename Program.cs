@@ -27,6 +27,9 @@ internal static class Program
             return LayoutDump.Shot(args.Length > 1 ? args[1] : null,
                 args.Length > 2 && int.TryParse(args[2], out var sw) ? sw : 0,
                 args.Length > 3 && int.TryParse(args[3], out var sh) ? sh : 0);
+        // 文档配图：带演示数据的截图（进程内 DrawToBitmap，不受屏幕遮挡影响）
+        if (args.Length > 0 && args[0].Equals("--shot-demo", StringComparison.OrdinalIgnoreCase))
+            return LayoutDump.Shot(args.Length > 1 ? args[1] : null, 0, 0, demo: true);
         // 启动清理与提权交接审计（审核 V08 / V01）
         if (args.Length > 0 && args[0].Equals("--audit-startup", StringComparison.OrdinalIgnoreCase))
             return StartupAudit.Run();
@@ -576,12 +579,13 @@ internal static class LayoutDump
     /// 进程内截图。用于验证真实 DPI 下的视觉：外部工具（PrintWindow）在 PerMonitorV2 高 DPI 窗口上
     /// 会抓成半幅，DrawToBitmap 由本进程渲染，坐标与窗口一致。
     /// </summary>
-    public static int Shot(string? path, int w = 0, int h = 0)
+    public static int Shot(string? path, int w = 0, int h = 0, bool demo = false)
     {
         ApplicationConfiguration.Initialize();
         Console.OutputEncoding = Encoding.UTF8;   // 全链 UTF-8：外部脚本按 utf-8 解码，否则中文乱码（审核 C08）
         using var form = new MainForm();
         if (w > 0 && h > 0) form.Size = new Size(w, h);   // 物理像素；低于 MinimumSize 会被钳住，调用方应自行换算
+        if (demo) form.InjectDemo();                      // 文档配图用：填入演示数据
         form.Show();
         for (int i = 0; i < 8; i++) { Application.DoEvents(); Thread.Sleep(30); }
 

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; width:1400px; height:500px; background:#EDF1F7; font-family:"Microsoft YaHei","Segoe UI",sans-serif; color:#1F2937; }
+  .wrap { padding:30px 40px 26px; }
+  h1 { font-size:30px; margin:0 0 6px; letter-spacing:.5px; }
+  .sub { color:#5F6B7D; font-size:16px; margin-bottom:26px; }
+  .row { display:flex; gap:22px; align-items:stretch; }
+  .card { background:#fff; flex:0 0 520px; border:1px solid #E3E8F0; border-radius:14px; padding:20px 22px; box-shadow:0 1px 3px rgba(16,24,40,.05); }
+  .step { display:flex; gap:14px; align-items:flex-start; margin-bottom:18px; }
+  .step:last-child { margin-bottom:0; }
+  .num { flex:0 0 34px; height:34px; border-radius:50%; background:#2563EB; color:#fff; font-weight:700; font-size:17px; display:flex; align-items:center; justify-content:center; }
+  .num.gray { background:#5F6B7D; } .num.green { background:#1E7F53; }
+  .t { font-size:19px; font-weight:700; margin-bottom:3px; }
+  .d { font-size:14.5px; color:#5F6B7D; line-height:1.55; }
+  .d b { color:#1F2937; }
+  .arrow { font-size:26px; color:#94A3B8; align-self:center; }
+  .branch { background:#fff; border:1px solid #E3E8F0; border-radius:14px; padding:18px 20px; }
+  .q { font-size:16px; color:#5F6B7D; margin-bottom:12px; }
+  .lane { border-left:5px solid #2563EB; padding:12px 16px; background:#F8FAFD; border-radius:0 10px 10px 0; margin-bottom:14px; }
+  .lane.b2 { border-left-color:#1E7F53; }
+  .lane .t { font-size:18px; }
+  .badge { display:inline-block; font-size:13px; padding:2px 9px; border-radius:20px; background:#EBF1FF; color:#1D4ED8; margin-left:8px; font-weight:600; }
+  .badge.g { background:#DEF5E7; color:#1E7F53; }
+  .flow { display:flex; gap:10px; align-items:center; margin-top:18px; }
+  .box { background:#fff; border:1px solid #D6DEE9; border-radius:10px; padding:9px 13px; font-size:15px; }
+  .foot { margin-top:22px; font-size:14px; color:#5F6B7D; background:#F8FAFD; border:1px dashed #CBD5E1; border-radius:10px; padding:12px 16px; }
+</style></head><body>
+<div class="wrap">
+  <h1>30 秒上手：先选网卡，再决定用哪种方法</h1>
+  <div class="sub">传感器没有 DHCP、地址也可能不在你的网段里。这个工具帮你把它找出来，并在需要时把电脑临时接进它所在的网段。</div>
+
+  <div class="row">
+    <div class="card" style="flex:0 0 500px;">
+      <div class="step"><div class="num">1</div><div>
+        <div class="t">插好网线，选对网卡</div>
+        <div class="d">顶部下拉框选择<b>有线网卡</b>（无线网卡拿不到直连网段信息）。「非管理员」徽标只影响能否扫<b>别网段</b>。</div></div></div>
+      <div class="step"><div class="num gray">2</div><div>
+        <div class="t">问自己一句：设备现在通电了吗？</div>
+        <div class="d">这决定用下面哪条路。两条路互不冲突，都可以用。</div></div></div>
+    </div>
+
+    <div class="arrow">➜</div>
+
+    <div style="flex:1; display:flex; gap:18px;">
+      <div class="branch" style="flex:1;">
+        <div class="q">刚插上 / 不知道地址</div>
+        <div class="lane">
+          <div class="t">方法 1 · 开始监听<span class="badge g">免管理员</span></div>
+          <div class="d">点「开始监听」，再把传感器<br><b>断电 10 秒再插上</b>。<br>设备通电时会主动喊出自己的地址，工具立刻列出来。</div>
+        </div>
+      </div>
+      <div class="branch" style="flex:1;">
+        <div class="q">一直通电 / 地址固定</div>
+        <div class="lane b2">
+          <div class="t">方法 2 · 主动扫描<span class="badge">扫别网段需管理员</span></div>
+          <div class="d">勾选要扫的网段（默认当前网段），<br>点「开始扫描」。工具逐个地址探测，谁应答就是谁。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="flow">
+    <div class="box">找到设备后</div><div class="arrow">➜</div>
+    <div class="box">要连它？点「设为同网段」</div><div class="arrow">➜</div>
+    <div class="box">浏览器打开 http://设备IP</div><div class="arrow">➜</div>
+    <div class="box">用完点「撤销临时地址」</div>
+  </div>
+
+  <div class="foot"><b>关于改网卡 IP：</b>方法 2 会给电脑网卡<b>临时</b>加一个同网段地址，工具全程记账、结束自动撤销；断电或强杀可能残留，<b>下次启动自动清理</b>。不想让它动网络配置，就只用方法 1。</div>
+</div>
+</body></html>

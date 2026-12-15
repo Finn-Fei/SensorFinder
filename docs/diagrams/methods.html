@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; width:1400px; height:860px; background:#EDF1F7; font-family:"Microsoft YaHei","Segoe UI",sans-serif; color:#1F2937; }
+  .wrap { padding:34px 40px 30px; }
+  h1 { font-size:30px; margin:0 0 6px; }
+  .sub { color:#5F6B7D; font-size:16px; margin-bottom:24px; }
+  .lanes { display:flex; gap:24px; }
+  .lane { flex:1; background:#fff; border:1px solid #E3E8F0; border-radius:14px; padding:18px 20px 14px; box-shadow:0 1px 3px rgba(16,24,40,.05); }
+  .lane h2 { font-size:21px; margin:0 0 4px; }
+  .lane .tag { display:inline-block; font-size:13px; padding:2px 9px; border-radius:20px; background:#EBF1FF; color:#1D4ED8; font-weight:600; margin-bottom:14px; }
+  .lane.g .tag { background:#DEF5E7; color:#1E7F53; }
+  .lane p { margin:0 0 14px; font-size:15px; color:#5F6B7D; line-height:1.55; }
+  .node { background:#F8FAFD; border:1px solid #E3E8F0; border-radius:10px; padding:10px 13px; font-size:15px; margin-bottom:8px; position:relative; }
+  .node b { color:#1F2937; }
+  .node .who { position:absolute; right:11px; top:9px; font-size:12px; color:#94A3B8; }
+  .down { text-align:center; color:#94A3B8; font-size:17px; line-height:1; margin:2px 0; }
+  .out { margin-top:12px; border-radius:10px; padding:10px 13px; font-size:15px; background:#EBF1FF; color:#1D4ED8; font-weight:600; }
+  .lane.g .out { background:#DEF5E7; color:#1E7F53; }
+  .note { margin-top:20px; background:#fff; border:1px solid #E3E8F0; border-radius:12px; padding:14px 18px; font-size:15px; color:#5F6B7D; line-height:1.6; }
+  .note b { color:#1F2937; }
+  .cmp { width:100%; border-collapse:collapse; margin-top:20px; font-size:15px; background:#fff; border-radius:12px; overflow:hidden; box-shadow:0 1px 3px rgba(16,24,40,.05); }
+  .cmp th, .cmp td { padding:10px 14px; border-bottom:1px solid #EEF2F7; text-align:left; }
+  .cmp th { background:#F8FAFD; color:#5F6B7D; font-weight:600; width:150px; }
+  .cmp td:first-child { color:#5F6B7D; }
+  .cmp tr:last-child td { border-bottom:none; }
+</style></head><body>
+<div class="wrap">
+  <h1>两种方法分别怎么工作</h1>
+  <div class="sub">左边是「设备主动说话」，右边是「电脑主动问」。结果表里的「来源」列如实标注每条记录是怎么来的。</div>
+
+  <div class="lanes">
+    <div class="lane">
+      <h2>方法 1 · 监听</h2>
+      <div class="tag">被动观察，不改网络配置</div>
+      <div class="node"><span class="who">传感器</span>通电后发 ARP 询问「这个地址是谁」</div>
+      <div class="down">▼</div>
+      <div class="node"><span class="who">本机</span>ARP 表新增一行邻居记录</div>
+      <div class="down">▼</div>
+      <div class="node"><span class="who">工具</span>对比基线：新增的那条就是新出现的设备</div>
+      <div class="out">来源标为「疑似通电自报」／「同 IP 换设备」</div>
+    </div>
+
+    <div class="lane g">
+      <h2>方法 2 · 主动扫描</h2>
+      <div class="tag">逐个地址探测，会临时改网卡 IP</div>
+      <div class="node"><span class="who">工具</span>给网卡加一个同网段的<b>临时地址</b>（记账，结束撤销）</div>
+      <div class="down">▼</div>
+      <div class="node"><span class="who">工具</span>先挑一个没人用的地址（ARP 问 + ping 试）</div>
+      <div class="down">▼</div>
+      <div class="node"><span class="who">工具</span>对该网段每个 IP 发一次 ARP 询问，谁应答就是谁</div>
+      <div class="node"><span class="who">工具</span>若临时地址被判定为<b>重复</b>（撞车）→ 撤销并换下一个，绝不顶掉真实设备</div>
+      <div class="out">来源标为「主动扫描」，并带 ARP 往返耗时</div>
+    </div>
+  </div>
+
+  <table class="cmp">
+    <tr><th></th><th>方法 1 · 监听</th><th>方法 2 · 主动扫描</th></tr>
+    <tr><td>要管理员权限</td><td>不需要</td><td>扫当前网段不需要；扫别的网段需要</td></tr>
+    <tr><td>会改网卡 IP</td><td>不会</td><td>会（临时加一个，结束自动撤销）</td></tr>
+    <tr><td>前提</td><td>设备要能通电自报；且设备曾与本机处于同一网段</td><td>无（只要网段可达）</td></tr>
+    <tr><td>最快得到结果</td><td>断电 10 秒再插电即可</td><td>扫完一个 /24 约十几秒</td></tr>
+    <tr><td>适合</td><td>刚接上、地址未知</td><td>一直通电、地址固定或已知网段</td></tr>
+  </table>
+
+  <div class="note"><b>为什么结果表要标「来源」：</b>「疑似通电自报」是<b>推断</b>——它只说明本机 ARP 表里新出现了一条记录，不等于设备真的在自报。工具不把推测写成事实，所以来源列写得很保守；判断设备是否真的在自报，请结合「同 IP 换设备」与主动扫描的结果一起看。</div>
+</div>
+</body></html>
